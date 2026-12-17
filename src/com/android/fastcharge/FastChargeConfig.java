@@ -37,11 +37,13 @@ public class FastChargeConfig {
     public static final String MODE_SUPER_FAST = "0";
 
     // smart_chg hex encoding in main_chg.ko:
-    // bit 0 = en_ret, bits 1..15 = func_type bitmask (bit 1 -> func_type 1), bits 16..31 = smart_soc
+    // store: bit 0 = en_ret, bits 1..15 = func_type bitmask (bit 1 -> func_type 1), bits 16..31 = smart_soc
     // 0x3 enables func_type 1 (CHG_NAVIGATION_VOTER) at smart_soc=0 -> TOTAL_FCC=0 while USB power-path stays on
     // 0x2 disables func_type 1 and unvotes CHG_NAVIGATION_VOTER
+    // show: outputs active func_type bitmask in decimal (bit 1 = 0x2 when bypass is active, bit 0 is always 0)
     public static final String BYPASS_ENABLE_VALUE = "3";
     public static final String BYPASS_DISABLE_VALUE = "2";
+    private static final int BYPASS_STATUS_BIT = 1 << 1;
 
     public static final String ACTION_FAST_CHARGE_SERVICE_CHANGED = "com.android.fastcharge.FAST_CHARGE_SERVICE_CHANGED";
     public static final String EXTRA_FAST_CHARGE_MODE = "fastchargingmode";
@@ -97,7 +99,7 @@ public class FastChargeConfig {
         }
         try {
             int status = Integer.parseInt(raw.trim());
-            return (status & 0x1) != 0;
+            return (status & BYPASS_STATUS_BIT) != 0;
         } catch (NumberFormatException e) {
             Log.w(TAG, "Unexpected smart_chg value: " + raw, e);
             return false;
@@ -132,13 +134,14 @@ public class FastChargeConfig {
         String bypassPath = getBypassPath();
         if (bypassPath != null) {
             boolean nodeActive = isBypassNodeActive();
-            if (bypassEnabled && !nodeActive) {
+            boolean explicitBypassChange = "bypass_change".equals(reason);
+            if (bypassEnabled && (!nodeActive || explicitBypassChange)) {
                 if (!FileUtils.writeLine(bypassPath, BYPASS_ENABLE_VALUE)) {
                     Log.e(TAG, "Failed to enable battery bypass [" + reason + "]");
                 } else {
                     Log.d(TAG, "Enabled battery bypass [" + reason + "]");
                 }
-            } else if (!bypassEnabled && nodeActive) {
+            } else if (!bypassEnabled && (nodeActive || explicitBypassChange)) {
                 if (!FileUtils.writeLine(bypassPath, BYPASS_DISABLE_VALUE)) {
                     Log.e(TAG, "Failed to disable battery bypass [" + reason + "]");
                 } else {
