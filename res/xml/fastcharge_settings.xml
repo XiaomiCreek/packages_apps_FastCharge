@@ -19,9 +19,18 @@
             android:key="wired_charging_mode"
             android:title="@string/wired_charging_mode_title"
             android:summary="@string/wired_charging_mode_summary"
-            android:defaultValue="1"
+            android:defaultValue="0"
             android:entries="@array/charging_mode_entries"
             android:entryValues="@array/charging_mode_values" />
+    </PreferenceCategory>
+
+    <PreferenceCategory
+        android:title="@string/battery_bypass_category_title">
+        <SwitchPreferenceCompat
+            android:key="battery_bypass"
+            android:title="@string/battery_bypass_title"
+            android:summary="@string/battery_bypass_summary"
+            android:defaultValue="false" />
     </PreferenceCategory>
 
 </PreferenceScreen>

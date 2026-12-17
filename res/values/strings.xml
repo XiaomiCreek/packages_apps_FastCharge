@@ -16,4 +16,12 @@
     <string name="charging_mode_slow">Slow</string>
     <string name="charging_mode_fast">Fast</string>
     <string name="charging_mode_super_fast">Super Fast</string>
+    <string name="charging_mode_bypass">Bypass</string>
+
+    <!-- Battery Bypass -->
+    <string name="battery_bypass_category_title">Power Bypass</string>
+    <string name="battery_bypass_title">Battery Bypass</string>
+    <string name="battery_bypass_summary">Draw power directly from the wall charger without charging the battery to reduce heat during gaming or heavy tasks</string>
+    <string name="battery_bypass_not_supported">Battery Bypass is not supported by the kernel</string>
+    <string name="wired_charging_mode_bypass_active">Paused while Battery Bypass is enabled</string>
 </resources>

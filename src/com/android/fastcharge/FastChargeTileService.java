@@ -9,25 +9,12 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.content.SharedPreferences;
-import android.graphics.drawable.Icon;
-import android.os.Handler;
-import android.os.UserHandle;
 import android.service.quicksettings.Tile;
 import android.service.quicksettings.TileService;
-import android.util.Log;
-
-import androidx.preference.PreferenceManager;
-
-import com.android.fastcharge.R;
-import com.android.fastcharge.utils.FileUtils;
 
 public class FastChargeTileService extends TileService {
 
     private FastChargeConfig mConfig;
-
-    private Intent mFastChargeIntent;
-
     private boolean mInternalModeChange;
 
     private final BroadcastReceiver mServiceStateReceiver = new BroadcastReceiver() {
@@ -43,8 +30,20 @@ public class FastChargeTileService extends TileService {
 
     private void updateUI() {
         final Tile tile = getQsTile();
-        String currentMode = mConfig.getCurrentMode(this);
+        if (tile == null) {
+            return;
+        }
 
+        if (mConfig.isBypassSupported() && mConfig.isBypassEnabled(this)) {
+            tile.setLabel(getString(R.string.charging_mode_bypass));
+            tile.setSubtitle(getString(R.string.battery_bypass_title));
+            tile.setState(Tile.STATE_ACTIVE);
+            tile.updateTile();
+            return;
+        }
+
+        tile.setSubtitle(getString(R.string.wired_charging_mode_title));
+        String currentMode = mConfig.getCurrentMode(this);
         switch (currentMode) {
             case FastChargeConfig.MODE_SLOW:
                 tile.setLabel(getString(R.string.charging_mode_slow));
@@ -55,9 +54,6 @@ public class FastChargeTileService extends TileService {
                 tile.setState(Tile.STATE_ACTIVE);
                 break;
             case FastChargeConfig.MODE_SUPER_FAST:
-                tile.setLabel(getString(R.string.charging_mode_super_fast));
-                tile.setState(Tile.STATE_ACTIVE);
-                break;
             default:
                 tile.setLabel(getString(R.string.charging_mode_super_fast));
                 tile.setState(Tile.STATE_ACTIVE);
@@ -74,8 +70,8 @@ public class FastChargeTileService extends TileService {
 
         updateUI();
 
-        IntentFilter filter = new IntentFilter(mConfig.ACTION_FAST_CHARGE_SERVICE_CHANGED);
-        registerReceiver(mServiceStateReceiver, filter, Context.RECEIVER_EXPORTED);
+        IntentFilter filter = new IntentFilter(FastChargeConfig.ACTION_FAST_CHARGE_SERVICE_CHANGED);
+        registerReceiver(mServiceStateReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
     }
 
     @Override
@@ -89,45 +85,32 @@ public class FastChargeTileService extends TileService {
         super.onClick();
         mInternalModeChange = true;
 
-        SharedPreferences sharedPrefs = PreferenceManager.getDefaultSharedPreferences(this);
+        boolean bypassSupported = mConfig.isBypassSupported();
+        if (bypassSupported && mConfig.isBypassEnabled(this)) {
+            mConfig.setBypassEnabled(this, false);
+            mConfig.setChargingMode(this, FastChargeConfig.MODE_SLOW);
+            updateUI();
+            return;
+        }
 
         String currentMode = mConfig.getCurrentMode(this);
-        String nextMode;
-
         switch (currentMode) {
             case FastChargeConfig.MODE_SLOW:
-                nextMode = FastChargeConfig.MODE_FAST;
+                mConfig.setChargingMode(this, FastChargeConfig.MODE_FAST);
                 break;
             case FastChargeConfig.MODE_FAST:
-                nextMode = FastChargeConfig.MODE_SUPER_FAST;
+                mConfig.setChargingMode(this, FastChargeConfig.MODE_SUPER_FAST);
                 break;
             case FastChargeConfig.MODE_SUPER_FAST:
-                nextMode = FastChargeConfig.MODE_SLOW;
-                break;
             default:
-                nextMode = FastChargeConfig.MODE_FAST;
+                if (bypassSupported) {
+                    mConfig.setBypassEnabled(this, true);
+                } else {
+                    mConfig.setChargingMode(this, FastChargeConfig.MODE_SLOW);
+                }
                 break;
         }
-
-        try {
-            FileUtils.writeLine(mConfig.getFastChargePath(), nextMode);
-        } catch (Exception e) {
-            Log.e("FastCharge", "Failed to write charging mode", e);
-        }
-
-        sharedPrefs.edit().putString(mConfig.FASTCHARGE_KEY, nextMode).commit();
-
-        Intent intent = new Intent(mConfig.ACTION_FAST_CHARGE_SERVICE_CHANGED);
-        intent.putExtra(mConfig.EXTRA_FAST_CHARGE_MODE, nextMode);
-        intent.setFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY);
-        this.sendBroadcastAsUser(intent, UserHandle.CURRENT);
 
         updateUI();
-    }
-
-    private void tryStopService() {
-        if (mFastChargeIntent == null) return;
-        this.stopService(mFastChargeIntent);
-        mFastChargeIntent = null;
     }
 }

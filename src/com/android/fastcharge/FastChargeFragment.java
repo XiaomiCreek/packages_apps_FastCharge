@@ -9,43 +9,30 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.content.SharedPreferences;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.UserHandle;
-import android.util.Log;
 import androidx.preference.ListPreference;
 import androidx.preference.Preference;
-import androidx.preference.PreferenceManager;
+import androidx.preference.SwitchPreferenceCompat;
 
-import com.android.fastcharge.R;
-import com.android.fastcharge.utils.FileUtils;
 import com.android.settingslib.widget.SettingsBasePreferenceFragment;
 
 public class FastChargeFragment extends SettingsBasePreferenceFragment implements
         Preference.OnPreferenceChangeListener {
 
     private ListPreference mChargingModePreference;
+    private SwitchPreferenceCompat mBypassPreference;
     private FastChargeConfig mConfig;
     private boolean mInternalModeChange = false;
 
     private final BroadcastReceiver mServiceStateReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
-            String action = intent.getAction();
-            if (action.equals(mConfig.ACTION_FAST_CHARGE_SERVICE_CHANGED)) {
+            if (FastChargeConfig.ACTION_FAST_CHARGE_SERVICE_CHANGED.equals(intent.getAction())) {
                 if (mInternalModeChange) {
                     mInternalModeChange = false;
                     return;
                 }
-
-                if (mChargingModePreference == null) return;
-
-                final String mode = intent.getStringExtra(mConfig.EXTRA_FAST_CHARGE_MODE);
-                if (mode != null) {
-                    mChargingModePreference.setValue(mode);
-                    updateSummary(mode);
-                }
+                refreshPreferences();
             }
         }
     };
@@ -54,85 +41,105 @@ public class FastChargeFragment extends SettingsBasePreferenceFragment implement
     public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
         setPreferencesFromResource(R.xml.fastcharge_settings, rootKey);
         mConfig = FastChargeConfig.getInstance(getContext());
-        mChargingModePreference = (ListPreference) findPreference(mConfig.FASTCHARGE_KEY);
+        mChargingModePreference = findPreference(FastChargeConfig.FASTCHARGE_KEY);
+        mBypassPreference = findPreference(FastChargeConfig.BYPASS_KEY);
 
-        if (FileUtils.fileExists(mConfig.getFastChargePath())) {
-            mChargingModePreference.setEnabled(true);
+        if (mChargingModePreference != null) {
             mChargingModePreference.setOnPreferenceChangeListener(this);
-
-            String currentMode = mConfig.getCurrentMode(getContext());
-            mChargingModePreference.setValue(currentMode);
-            updateSummary(currentMode);
-        } else {
-            mChargingModePreference.setSummary(R.string.wired_charging_mode_not_supported);
-            mChargingModePreference.setEnabled(false);
+        }
+        if (mBypassPreference != null) {
+            mBypassPreference.setOnPreferenceChangeListener(this);
         }
 
-        IntentFilter filter = new IntentFilter();
-        filter.addAction(mConfig.ACTION_FAST_CHARGE_SERVICE_CHANGED);
-        getContext().registerReceiver(mServiceStateReceiver, filter, Context.RECEIVER_EXPORTED);
+        refreshPreferences();
+
+        IntentFilter filter = new IntentFilter(FastChargeConfig.ACTION_FAST_CHARGE_SERVICE_CHANGED);
+        getContext().registerReceiver(mServiceStateReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
     }
 
     @Override
     public void onResume() {
         super.onResume();
-        String currentMode = mConfig.getCurrentMode(getContext());
-        mChargingModePreference.setValue(currentMode);
-        updateSummary(currentMode);
+        refreshPreferences();
     }
 
     @Override
     public boolean onPreferenceChange(Preference preference, Object newValue) {
-        if (mConfig.FASTCHARGE_KEY.equals(preference.getKey())) {
-            mInternalModeChange = true;
-            Context mContext = getContext();
-
-            String mode = (String) newValue;
-            SharedPreferences sharedPrefs = PreferenceManager.getDefaultSharedPreferences(mContext);
-
-            try {
-                FileUtils.writeLine(mConfig.getFastChargePath(), mode);
-            } catch (Exception e) {
-                Log.e("FastCharge", "Failed to write charging mode", e);
-            }
-
-            sharedPrefs.edit().putString(mConfig.FASTCHARGE_KEY, mode).commit();
-
-            Intent intent = new Intent(mConfig.ACTION_FAST_CHARGE_SERVICE_CHANGED);
-            intent.putExtra(mConfig.EXTRA_FAST_CHARGE_MODE, mode);
-            intent.setFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY);
-            mContext.sendBroadcastAsUser(intent, UserHandle.CURRENT);
-
-            updateSummary(mode);
+        Context context = getContext();
+        if (context == null) {
+            return false;
         }
-        return true;
+        String key = preference.getKey();
+        if (FastChargeConfig.FASTCHARGE_KEY.equals(key)) {
+            mInternalModeChange = true;
+            mConfig.setChargingMode(context, (String) newValue);
+            refreshPreferences();
+            return true;
+        } else if (FastChargeConfig.BYPASS_KEY.equals(key)) {
+            mInternalModeChange = true;
+            mConfig.setBypassEnabled(context, (Boolean) newValue);
+            refreshPreferences();
+            return true;
+        }
+        return false;
+    }
+
+    private void refreshPreferences() {
+        Context context = getContext();
+        if (context == null) {
+            return;
+        }
+        boolean bypassSupported = mConfig.isBypassSupported();
+        boolean bypassEnabled = bypassSupported && mConfig.isBypassEnabled(context);
+
+        if (mBypassPreference != null) {
+            mBypassPreference.setEnabled(bypassSupported);
+            mBypassPreference.setChecked(bypassEnabled);
+            mBypassPreference.setSummary(bypassSupported
+                    ? R.string.battery_bypass_summary
+                    : R.string.battery_bypass_not_supported);
+        }
+
+        if (mChargingModePreference != null) {
+            boolean fcSupported = mConfig.isFastChargeSupported();
+            String currentMode = mConfig.getCurrentMode(context);
+            mChargingModePreference.setValue(currentMode);
+            mChargingModePreference.setEnabled(fcSupported && !bypassEnabled);
+            if (!fcSupported) {
+                mChargingModePreference.setSummary(R.string.wired_charging_mode_not_supported);
+            } else if (bypassEnabled) {
+                mChargingModePreference.setSummary(R.string.wired_charging_mode_bypass_active);
+            } else {
+                updateSummary(currentMode);
+            }
+        }
     }
 
     private void updateSummary(String mode) {
         if (mChargingModePreference == null) return;
 
-        String summary;
+        int summaryRes;
         switch (mode) {
             case FastChargeConfig.MODE_SLOW:
-                summary = getString(R.string.charging_mode_slow);
+                summaryRes = R.string.charging_mode_slow;
                 break;
             case FastChargeConfig.MODE_FAST:
-                summary = getString(R.string.charging_mode_fast);
+                summaryRes = R.string.charging_mode_fast;
                 break;
             case FastChargeConfig.MODE_SUPER_FAST:
-                summary = getString(R.string.charging_mode_super_fast);
-                break;
             default:
-                summary = getString(R.string.charging_mode_super_fast);
+                summaryRes = R.string.charging_mode_super_fast;
                 break;
         }
-        mChargingModePreference.setSummary(summary);
+        mChargingModePreference.setSummary(summaryRes);
     }
 
     @Override
     public void onDestroy() {
         super.onDestroy();
-        getContext().unregisterReceiver(mServiceStateReceiver);
+        Context context = getContext();
+        if (context != null) {
+            context.unregisterReceiver(mServiceStateReceiver);
+        }
     }
-
 }
